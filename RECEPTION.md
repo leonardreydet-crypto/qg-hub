@@ -15,3 +15,8 @@
 3. Dans le projet QG, écrire : « Appelle l'outil notifier avec le titre "Test QG" et le texte "Réception OK". »
 4. **Réussite** = la notification « Test QG / Réception OK » apparaît sur l'iPhone.
 5. Contre-test : l'URL du connecteur avec un mauvais jeton doit être refusée.
+
+## Lot 1 bis — passage à Telegram (v0.2.0)
+**Énoncé :** depuis le projet QG, Claude appelle `notifier` et le message arrive dans Telegram sur l'iPhone.
+- Automatique : `npm test` vérifie l'envoi au bon chat, l'échappement HTML, l'absence de fuite du jeton, le repli sur ntfy.
+- Manuel : `etat_serveur` renvoie `0.2.0` (preuve que la nouvelle version tourne), puis `notifier("Test Telegram", "OK")` arrive dans Telegram.

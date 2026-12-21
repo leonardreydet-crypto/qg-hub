@@ -149,3 +149,50 @@ describe("etat_serveur", () => {
     ]);
   });
 });
+
+describe("RÉCEPTION Telegram : notifier passe par Telegram si configuré", () => {
+  const TG_TOKEN = "123456:jeton-bot-de-test";
+  const TG_CHAT = "987654321";
+  const envTg = () => ({ ...env(), TELEGRAM_BOT_TOKEN: TG_TOKEN, TELEGRAM_CHAT_ID: TG_CHAT });
+
+  it("envoie titre + texte au bon chat Telegram, et pas à ntfy", async () => {
+    const r = await worker.fetch(
+      post(`/mcp/${TOKEN}`, rpc("tools/call", { name: "notifier", arguments: { titre: "Test <QG>", texte: "Réception & OK" } })),
+      envTg(),
+    );
+    const j: any = await r.json();
+    expect(j.result.isError).toBeFalsy();
+    expect(ntfyCalls).toHaveLength(1);
+    expect(ntfyCalls[0].url).toBe(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`);
+    expect(ntfyCalls[0].body).toMatchObject({ chat_id: TG_CHAT, parse_mode: "HTML" });
+    expect(ntfyCalls[0].body.text).toBe("<b>Test &lt;QG&gt;</b>\nRéception &amp; OK");
+  });
+  it("ne divulgue jamais le jeton du bot ni le chat dans sa réponse", async () => {
+    vi.stubGlobal("fetch", async () => { throw new Error(`échec https://api.telegram.org/bot${TG_TOKEN}/x`); });
+    const r = await worker.fetch(
+      post(`/mcp/${TOKEN}`, rpc("tools/call", { name: "notifier", arguments: { titre: "a", texte: "b" } })),
+      envTg(),
+    );
+    const t = await r.text();
+    expect(t).not.toContain(TG_TOKEN);
+    expect(t).not.toContain(TG_CHAT);
+    expect(JSON.parse(t).result.isError).toBe(true);
+  });
+  it("signale l'erreur si Telegram refuse", async () => {
+    vi.stubGlobal("fetch", async () => new Response('{"ok":false}', { status: 403 }));
+    const r = await worker.fetch(
+      post(`/mcp/${TOKEN}`, rpc("tools/call", { name: "notifier", arguments: { titre: "a", texte: "b" } })),
+      envTg(),
+    );
+    const j: any = await r.json();
+    expect(j.result.isError).toBe(true);
+    expect(j.result.content[0].text).toContain("Telegram");
+  });
+  it("si un seul des deux secrets Telegram existe, reste sur ntfy", async () => {
+    await worker.fetch(
+      post(`/mcp/${TOKEN}`, rpc("tools/call", { name: "notifier", arguments: { titre: "a", texte: "b" } })),
+      { ...env(), TELEGRAM_BOT_TOKEN: TG_TOKEN },
+    );
+    expect(ntfyCalls[0].url).toBe("https://ntfy.sh/");
+  });
+});

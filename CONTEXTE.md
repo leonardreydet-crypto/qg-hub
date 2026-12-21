@@ -9,7 +9,8 @@ Propriétaire : Léonard, étudiant, non développeur, teste sur iPhone. Répons
 - Connecteur personnalisé « QG Hub », activé dans le projet QG de Claude.
 - Outils MCP :
   - etat_serveur() : version, heure, dernière collecte réussie par source (vide pour l'instant).
-  - notifier(titre, texte) : notification push via ntfy sur le sujet privé NTFY_TOPIC.
+  - notifier(titre, texte) : message Telegram (secrets TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID). Si l'un manque : repli sur ntfy (NTFY_TOPIC).
+    Pourquoi : ntfy.sh gratuit a renvoyé 522 puis 429 depuis Cloudflare (limite par adresse IP partagée).
 - Test de réception réussi sur l'iPhone ; etat_serveur vérifié en réel.
 
 ## Dépôt et déploiement
@@ -20,7 +21,7 @@ Propriétaire : Léonard, étudiant, non développeur, teste sur iPhone. Répons
 - La table D1 « collectes » (source, derniere_reussite) est créée au premier appel de etat_serveur.
 
 ## Règles non négociables
-- Aucun secret dans le code, le dépôt ou le chat. AUTH_TOKEN et NTFY_TOPIC sont créés par Léonard dans le tableau de bord Cloudflare.
+- Aucun secret dans le code, le dépôt ou le chat. AUTH_TOKEN, NTFY_TOPIC, TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID sont créés par Léonard dans le tableau de bord Cloudflare.
 - Un seul Worker, une seule base D1. Pas d'API Claude payante. Aucune donnée de cours.
 - Test de réception écrit avant le code.
 - Si une étape échoue deux fois de suite, s'arrêter et expliquer.

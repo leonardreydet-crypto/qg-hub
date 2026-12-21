@@ -4,10 +4,12 @@
 export interface Env {
   DB: D1Database;
   AUTH_TOKEN: string; // secret (tableau de bord Cloudflare)
-  NTFY_TOPIC: string; // secret (tableau de bord Cloudflare)
+  NTFY_TOPIC: string; // secret (tableau de bord Cloudflare) — repli si Telegram absent
+  TELEGRAM_BOT_TOKEN?: string; // secret (tableau de bord Cloudflare)
+  TELEGRAM_CHAT_ID?: string; // secret (tableau de bord Cloudflare)
 }
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 // ---------- Authentification ----------
@@ -47,7 +49,7 @@ const TOOLS = [
   },
   {
     name: "notifier",
-    description: "Envoie une notification push sur l'iPhone de Léonard (via ntfy).",
+    description: "Envoie une notification sur l'iPhone de Léonard (via Telegram, sinon ntfy).",
     inputSchema: {
       type: "object",
       properties: {
@@ -83,11 +85,28 @@ async function etatServeur(env: Env) {
   );
 }
 
-async function notifier(env: Env, args: any) {
-  const titre = typeof args?.titre === "string" ? args.titre.trim().slice(0, 250) : "";
-  const texte = typeof args?.texte === "string" ? args.texte.trim().slice(0, 4000) : "";
-  if (!titre || !texte) return text("Erreur : « titre » et « texte » sont obligatoires et non vides.", true);
-  if (!env.NTFY_TOPIC) return text("Erreur : le secret NTFY_TOPIC n'est pas configuré sur le serveur.", true);
+const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function viaTelegram(env: Env, titre: string, texte: string) {
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: env.TELEGRAM_CHAT_ID,
+        parse_mode: "HTML",
+        text: `<b>${escapeHtml(titre)}</b>\n${escapeHtml(texte)}`,
+      }),
+    });
+    if (!r.ok) return text(`Erreur : Telegram a répondu ${r.status}.`, true);
+    return text("Notification envoyée (Telegram).");
+  } catch {
+    return text("Erreur : impossible de joindre Telegram.", true);
+  }
+}
+
+async function viaNtfy(env: Env, titre: string, texte: string) {
+  if (!env.NTFY_TOPIC) return text("Erreur : aucun canal configuré (ni Telegram ni NTFY_TOPIC).", true);
   try {
     // Publication JSON : gère proprement les accents, et garde le sujet hors de l'URL.
     const r = await fetch("https://ntfy.sh/", {
@@ -100,6 +119,14 @@ async function notifier(env: Env, args: any) {
   } catch {
     return text("Erreur : impossible de joindre ntfy.", true);
   }
+}
+
+async function notifier(env: Env, args: any) {
+  const titre = typeof args?.titre === "string" ? args.titre.trim().slice(0, 250) : "";
+  const texte = typeof args?.texte === "string" ? args.texte.trim().slice(0, 3500) : "";
+  if (!titre || !texte) return text("Erreur : « titre » et « texte » sont obligatoires et non vides.", true);
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) return viaTelegram(env, titre, texte);
+  return viaNtfy(env, titre, texte);
 }
 
 // ---------- JSON-RPC / MCP ----------
