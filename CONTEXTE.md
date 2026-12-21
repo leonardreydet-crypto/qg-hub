@@ -15,7 +15,7 @@ Propriétaire : Léonard, étudiant, non développeur, teste sur iPhone. Répons
 ## Dépôt et déploiement
 - Dépôt GitHub privé : leonardreydet-crypto/qg-hub.
 - Déploiement par Cloudflare Workers Builds depuis GitHub (jamais en ligne de commande).
-- Branche de production : main (la branche claude/stoic-maxwell-v2q2v6 contient le même code).
+- Branche de production : main (réglée dans Cloudflare > Settings > Builds). La branche claude/stoic-maxwell-v2q2v6 contient le même code.
 - Fichiers : src/index.ts (serveur), test/reception.test.ts (npm test), wrangler.jsonc (config), RECEPTION.md (test de réception).
 - La table D1 « collectes » (source, derniere_reussite) est créée au premier appel de etat_serveur.
 
