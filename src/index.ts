@@ -129,6 +129,20 @@ async function notifier(env: Env, args: any) {
   return viaNtfy(env, titre, texte);
 }
 
+const PRIVACY_HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QG Hub – Politique de confidentialité</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5">
+<h1>Politique de confidentialité – QG Hub</h1>
+<p>QG Hub est un outil personnel et privé, utilisé par une seule personne : son propriétaire. Il n'a pas d'autres utilisateurs.</p>
+<h2>Données collectées</h2>
+<p>Avec l'autorisation explicite du propriétaire, QG Hub lit ses propres données WHOOP (récupération, sommeil, cycles, profil) via l'API officielle WHOOP.</p>
+<h2>Utilisation</h2>
+<p>Ces données servent uniquement à l'usage personnel du propriétaire (résumés et rappels). Elles ne sont ni vendues, ni partagées, ni utilisées à des fins publicitaires.</p>
+<h2>Stockage</h2>
+<p>Les données sont stockées dans une base de données privée hébergée par Cloudflare, accessible uniquement au propriétaire.</p>
+<h2>Révocation et suppression</h2>
+<p>L'accès peut être révoqué à tout moment depuis le compte WHOOP. Les données stockées peuvent être supprimées sur simple décision du propriétaire.</p>
+</body></html>`;
+
 // ---------- JSON-RPC / MCP ----------
 
 type Rpc = { jsonrpc: "2.0"; id?: number | string | null; method: string; params?: any };
@@ -170,6 +184,9 @@ async function handle(msg: Rpc, env: Env): Promise<object | null> {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === "/confidentialite") {
+      return new Response(PRIVACY_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
     const m = url.pathname.match(/^\/mcp(?:\/([^/]*))?\/?$/);
     if (!m) return new Response("Not found", { status: 404 });
 

@@ -196,3 +196,12 @@ describe("RÉCEPTION Telegram : notifier passe par Telegram si configuré", () =
     expect(ntfyCalls[0].url).toBe("https://ntfy.sh/");
   });
 });
+
+describe("page de confidentialité (exigée par Whoop)", () => {
+  it("est publique et en HTML", async () => {
+    const r = await worker.fetch(new Request("https://x/confidentialite"), env());
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/html");
+    expect(await r.text()).toContain("Politique de confidentialité");
+  });
+});
