@@ -1,0 +1,174 @@
+// QG Hub — lot 1 : serveur MCP distant (HTTP) sur Cloudflare Workers.
+// Outils : etat_serveur, notifier. Aucun secret dans ce fichier.
+
+export interface Env {
+  DB: D1Database;
+  AUTH_TOKEN: string; // secret (tableau de bord Cloudflare)
+  NTFY_TOPIC: string; // secret (tableau de bord Cloudflare)
+}
+
+const VERSION = "0.1.0";
+const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+// ---------- Authentification ----------
+
+async function sameSecret(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const x = new Uint8Array(ha), y = new Uint8Array(hb);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+// Le connecteur personnalisé de Claude n'envoie pas d'en-tête sur mesure :
+// le jeton peut donc aller dans le chemin (/mcp/<jeton>) ou en « Authorization: Bearer ».
+async function authorized(req: Request, env: Env, pathToken: string): Promise<boolean> {
+  const expected = env.AUTH_TOKEN;
+  if (!expected) return false; // échec fermé
+  const h = req.headers.get("authorization") ?? "";
+  const bearer = h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
+  const candidates = [pathToken, bearer, req.headers.get("x-auth-token") ?? ""].filter(Boolean);
+  let ok = false;
+  for (const c of candidates) if (await sameSecret(c, expected)) ok = true;
+  return ok;
+}
+
+// ---------- Outils ----------
+
+const TOOLS = [
+  {
+    name: "etat_serveur",
+    description: "Renvoie la version du serveur QG, l'heure, et pour chaque source la dernière collecte réussie.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "notifier",
+    description: "Envoie une notification push sur l'iPhone de Léonard (via ntfy).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        titre: { type: "string", description: "Titre court de la notification" },
+        texte: { type: "string", description: "Corps du message" },
+      },
+      required: ["titre", "texte"],
+      additionalProperties: false,
+    },
+  },
+];
+
+const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+
+async function ensureSchema(db: D1Database) {
+  await db
+    .prepare("CREATE TABLE IF NOT EXISTS collectes (source TEXT PRIMARY KEY, derniere_reussite TEXT NOT NULL)")
+    .run();
+}
+
+async function etatServeur(env: Env) {
+  await ensureSchema(env.DB);
+  const { results } = await env.DB.prepare("SELECT source, derniere_reussite FROM collectes ORDER BY source").all<{
+    source: string;
+    derniere_reussite: string;
+  }>();
+  return text(
+    JSON.stringify({
+      version: VERSION,
+      heure: new Date().toISOString(),
+      sources: (results ?? []).map((r) => ({ source: r.source, derniere_collecte_reussie: r.derniere_reussite })),
+    }),
+  );
+}
+
+async function notifier(env: Env, args: any) {
+  const titre = typeof args?.titre === "string" ? args.titre.trim().slice(0, 250) : "";
+  const texte = typeof args?.texte === "string" ? args.texte.trim().slice(0, 4000) : "";
+  if (!titre || !texte) return text("Erreur : « titre » et « texte » sont obligatoires et non vides.", true);
+  if (!env.NTFY_TOPIC) return text("Erreur : le secret NTFY_TOPIC n'est pas configuré sur le serveur.", true);
+  try {
+    // Publication JSON : gère proprement les accents, et garde le sujet hors de l'URL.
+    const r = await fetch("https://ntfy.sh/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ topic: env.NTFY_TOPIC, title: titre, message: texte }),
+    });
+    if (!r.ok) return text(`Erreur : ntfy a répondu ${r.status}.`, true);
+    return text("Notification envoyée.");
+  } catch {
+    return text("Erreur : impossible de joindre ntfy.", true);
+  }
+}
+
+// ---------- JSON-RPC / MCP ----------
+
+type Rpc = { jsonrpc: "2.0"; id?: number | string | null; method: string; params?: any };
+
+async function handle(msg: Rpc, env: Env): Promise<object | null> {
+  const isNotification = msg.id === undefined || msg.id === null;
+  const reply = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
+  const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } });
+
+  switch (msg.method) {
+    case "initialize": {
+      const asked = msg.params?.protocolVersion;
+      return reply({
+        protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[1],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "qg-hub", version: VERSION },
+      });
+    }
+    case "ping":
+      return reply({});
+    case "tools/list":
+      return reply({ tools: TOOLS });
+    case "tools/call": {
+      const name = msg.params?.name;
+      try {
+        if (name === "etat_serveur") return reply(await etatServeur(env));
+        if (name === "notifier") return reply(await notifier(env, msg.params?.arguments));
+      } catch {
+        return reply(text("Erreur interne du serveur.", true));
+      }
+      return fail(-32602, `Outil inconnu : ${String(name)}`);
+    }
+    default:
+      if (isNotification) return null; // ex. notifications/initialized
+      return fail(-32601, `Méthode inconnue : ${msg.method}`);
+  }
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    const m = url.pathname.match(/^\/mcp(?:\/([^/]*))?\/?$/);
+    if (!m) return new Response("Not found", { status: 404 });
+
+    if (!(await authorized(req, env, m[1] ?? ""))) {
+      return new Response("Unauthorized", { status: 401, headers: { "www-authenticate": 'Bearer realm="qg-hub"' } });
+    }
+    if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { allow: "POST" } });
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON invalide" } }, { status: 400 });
+    }
+    const batch = Array.isArray(body);
+    const msgs = (batch ? body : [body]) as Rpc[];
+    const out: object[] = [];
+    for (const msg of msgs) {
+      if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+        out.push({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Requête invalide" } });
+        continue;
+      }
+      const r = await handle(msg, env);
+      if (r) out.push(r);
+    }
+    if (out.length === 0) return new Response(null, { status: 202 });
+    return Response.json(batch ? out : out[0]);
+  },
+};
